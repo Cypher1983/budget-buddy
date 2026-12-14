@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 
 const props = defineProps({
@@ -51,6 +51,12 @@ const saveStatus = ref('saved');
 const undoNotice = ref('');
 const csvText = ref('');
 const showCsv = ref(false);
+const calculatorOpen = ref(false);
+const calculatorTitle = ref('');
+const calculatorExpression = ref('');
+const calculatorError = ref('');
+const calculatorTarget = ref(null);
+const calculatorInput = ref(null);
 let saveTimer;
 let undoTimer;
 let savePending = false;
@@ -61,6 +67,221 @@ const numeric = (value) => {
     return Number.isFinite(parsed) ? parsed : 0;
 };
 const total = (rows, field) => rows.reduce((sum, row) => sum + numeric(row[field]), 0);
+const calculatorKeys = [
+    '7', '8', '9', '÷',
+    '4', '5', '6', '×',
+    '1', '2', '3', '−',
+    '(', '0', ')', '+',
+    '.', 'Clear', 'Backspace', '=',
+];
+
+function calculateExpression(expression) {
+    const normalizedExpression = expression
+        .replace(/×/g, '*')
+        .replace(/÷/g, '/')
+        .replace(/−/g, '-')
+        .trim();
+
+    if (!normalizedExpression) {
+        throw new Error('Enter a calculation first.');
+    }
+
+    const tokens = [];
+    const tokenPattern = /\s*(\d+(?:\.\d*)?|\.\d+|[()+\-*/])/y;
+    let tokenPosition = 0;
+
+    while (tokenPosition < normalizedExpression.length) {
+        tokenPattern.lastIndex = tokenPosition;
+        const token = tokenPattern.exec(normalizedExpression);
+
+        if (!token) {
+            throw new Error('Use numbers, parentheses, and basic arithmetic operators.');
+        }
+
+        tokens.push(token[1]);
+        tokenPosition = tokenPattern.lastIndex;
+    }
+
+    let currentToken = 0;
+
+    function parsePrimary() {
+        const token = tokens[currentToken];
+
+        if (token === '+' || token === '-') {
+            currentToken += 1;
+            const value = parsePrimary();
+
+            return token === '-' ? -value : value;
+        }
+
+        if (token === '(') {
+            currentToken += 1;
+            const value = parseExpression();
+
+            if (tokens[currentToken] !== ')') {
+                throw new Error('Close the parentheses to finish the calculation.');
+            }
+
+            currentToken += 1;
+
+            return value;
+        }
+
+        if (token === undefined || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(token)) {
+            throw new Error('Enter a valid number.');
+        }
+
+        currentToken += 1;
+
+        return Number(token);
+    }
+
+    function parseTerm() {
+        let value = parsePrimary();
+
+        while (tokens[currentToken] === '*' || tokens[currentToken] === '/') {
+            const operator = tokens[currentToken];
+            currentToken += 1;
+            const nextValue = parsePrimary();
+
+            if (operator === '/' && nextValue === 0) {
+                throw new Error('Cannot divide by zero.');
+            }
+
+            value = operator === '*' ? value * nextValue : value / nextValue;
+        }
+
+        return value;
+    }
+
+    function parseExpression() {
+        let value = parseTerm();
+
+        while (tokens[currentToken] === '+' || tokens[currentToken] === '-') {
+            const operator = tokens[currentToken];
+            currentToken += 1;
+            const nextValue = parseTerm();
+            value = operator === '+' ? value + nextValue : value - nextValue;
+        }
+
+        return value;
+    }
+
+    const result = parseExpression();
+
+    if (currentToken !== tokens.length) {
+        throw new Error('Check the calculation and try again.');
+    }
+
+    if (!Number.isFinite(result)) {
+        throw new Error('The result is too large to use.');
+    }
+
+    return Math.round((result + Number.EPSILON) * 100) / 100;
+}
+
+function openCalculator(row, field, title) {
+    calculatorTarget.value = { row, field };
+    calculatorTitle.value = title;
+    calculatorExpression.value = String(row[field] ?? '');
+    calculatorError.value = '';
+    calculatorOpen.value = true;
+    nextTick(() => {
+        const input = calculatorInput.value;
+
+        if (input) {
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+        }
+    });
+}
+
+function closeCalculator() {
+    calculatorOpen.value = false;
+    calculatorTarget.value = null;
+    calculatorError.value = '';
+}
+
+function appendCalculatorValue(value) {
+    const operators = { '×': '*', '÷': '/', '−': '-' };
+
+    calculatorExpression.value += operators[value] ?? value;
+    calculatorError.value = '';
+}
+
+function clearCalculator() {
+    calculatorExpression.value = '';
+    calculatorError.value = '';
+}
+
+function backspaceCalculator() {
+    calculatorExpression.value = calculatorExpression.value.slice(0, -1);
+    calculatorError.value = '';
+}
+
+function handleCalculatorKey(key) {
+    if (key === 'Clear') {
+        clearCalculator();
+
+        return;
+    }
+
+    if (key === 'Backspace') {
+        backspaceCalculator();
+
+        return;
+    }
+
+    if (key === '=') {
+        evaluateCalculator();
+
+        return;
+    }
+
+    appendCalculatorValue(key);
+}
+
+function evaluateCalculator() {
+    try {
+        const result = calculateExpression(calculatorExpression.value);
+
+        if (result < 0) {
+            calculatorError.value = 'Amounts cannot be negative.';
+
+            return;
+        }
+
+        calculatorExpression.value = String(result);
+        calculatorError.value = '';
+    } catch (error) {
+        if (!(error instanceof Error)) {
+            throw error;
+        }
+
+        calculatorError.value = error.message;
+    }
+}
+
+function useCalculatorResult() {
+    try {
+        const result = calculateExpression(calculatorExpression.value);
+
+        if (result < 0) {
+            calculatorError.value = 'Amounts cannot be negative.';
+
+            return;
+        }
+
+        calculatorTarget.value.row[calculatorTarget.value.field] = String(result);
+        closeCalculator();
+    } catch (error) {
+        if (!(error instanceof Error)) {
+            throw error;
+        }
+
+        calculatorError.value = error.message;
+    }
+}
 
 const plannedIncome = computed(() => total(form.income, 'budgeted_amount'));
 const actualIncome = computed(() => total(form.income, 'actual_amount'));
@@ -531,32 +752,62 @@ onBeforeUnmount(() => {
                                 aria-label="Income source"
                             >
                         </label>
-                        <label class="text-xs font-medium text-[#a9c1dc]">
-                            Budgeted
-                            <input
-                                v-model="row.budgeted_amount"
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                inputmode="decimal"
-                                placeholder="0.00"
-                                class="mt-1 h-11 w-full rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
-                                aria-label="Budgeted income"
-                            >
-                        </label>
-                        <label class="text-xs font-medium text-[#a9c1dc]">
-                            Actual
-                            <input
-                                v-model="row.actual_amount"
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                inputmode="decimal"
-                                placeholder="—"
-                                class="mt-1 h-11 w-full rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
-                                aria-label="Actual income"
-                            >
-                        </label>
+                        <div class="min-w-0 text-xs font-medium text-[#a9c1dc]">
+                            <label :for="`${row.key}-budgeted`">Budgeted</label>
+                            <div class="mt-1 flex min-w-0 items-center gap-1">
+                                <input
+                                    :id="`${row.key}-budgeted`"
+                                    v-model="row.budgeted_amount"
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    inputmode="decimal"
+                                    placeholder="0.00"
+                                    class="h-11 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
+                                    aria-label="Budgeted income"
+                                >
+                                <button
+                                    type="button"
+                                    class="grid h-11 w-10 shrink-0 place-items-center rounded-lg border border-[#24497a] text-[#a9c1dc] hover:border-[#8fd3ff] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                                    aria-label="Open calculator for budgeted income"
+                                    title="Open calculator"
+                                    @click="openCalculator(row, 'budgeted_amount', 'Budgeted income')"
+                                >
+                                    <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5" aria-hidden="true">
+                                        <rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" stroke-width="1.7" />
+                                        <path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="min-w-0 text-xs font-medium text-[#a9c1dc]">
+                            <label :for="`${row.key}-actual`">Actual</label>
+                            <div class="mt-1 flex min-w-0 items-center gap-1">
+                                <input
+                                    :id="`${row.key}-actual`"
+                                    v-model="row.actual_amount"
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    inputmode="decimal"
+                                    placeholder="—"
+                                    class="h-11 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
+                                    aria-label="Actual income"
+                                >
+                                <button
+                                    type="button"
+                                    class="grid h-11 w-10 shrink-0 place-items-center rounded-lg border border-[#24497a] text-[#a9c1dc] hover:border-[#8fd3ff] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                                    aria-label="Open calculator for actual income"
+                                    title="Open calculator"
+                                    @click="openCalculator(row, 'actual_amount', 'Actual income')"
+                                >
+                                    <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5" aria-hidden="true">
+                                        <rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" stroke-width="1.7" />
+                                        <path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
                         <div class="self-center px-2 text-right text-sm font-semibold sm:text-left">
                             <span class="text-xs font-medium text-[#a9c1dc] sm:hidden">Difference · </span>
                             <span :class="differenceClass(difference(row, 'income'))">
@@ -639,32 +890,62 @@ onBeforeUnmount(() => {
                                         </option>
                                     </select>
                                 </label>
-                                <label class="text-xs font-medium text-[#a9c1dc]">
-                                    Budgeted
-                                    <input
-                                        v-model="row.budgeted_amount"
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        inputmode="decimal"
-                                        placeholder="0.00"
-                                        class="mt-1 h-11 w-full rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
-                                        aria-label="Budgeted expense"
-                                    >
-                                </label>
-                                <label class="text-xs font-medium text-[#a9c1dc]">
-                                    Actual
-                                    <input
-                                        v-model="row.actual_amount"
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        inputmode="decimal"
-                                        placeholder="—"
-                                        class="mt-1 h-11 w-full rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
-                                        aria-label="Actual expense"
-                                    >
-                                </label>
+                                <div class="min-w-0 text-xs font-medium text-[#a9c1dc]">
+                                    <label :for="`${row.key}-budgeted`">Budgeted</label>
+                                    <div class="mt-1 flex min-w-0 items-center gap-1">
+                                        <input
+                                            :id="`${row.key}-budgeted`"
+                                            v-model="row.budgeted_amount"
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            inputmode="decimal"
+                                            placeholder="0.00"
+                                            class="h-11 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
+                                            aria-label="Budgeted expense"
+                                        >
+                                        <button
+                                            type="button"
+                                            class="grid h-11 w-10 shrink-0 place-items-center rounded-lg border border-[#24497a] text-[#a9c1dc] hover:border-[#8fd3ff] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                                            aria-label="Open calculator for budgeted expense"
+                                            title="Open calculator"
+                                            @click="openCalculator(row, 'budgeted_amount', 'Budgeted expense')"
+                                        >
+                                            <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5" aria-hidden="true">
+                                                <rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" stroke-width="1.7" />
+                                                <path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="min-w-0 text-xs font-medium text-[#a9c1dc]">
+                                    <label :for="`${row.key}-actual`">Actual</label>
+                                    <div class="mt-1 flex min-w-0 items-center gap-1">
+                                        <input
+                                            :id="`${row.key}-actual`"
+                                            v-model="row.actual_amount"
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            inputmode="decimal"
+                                            placeholder="—"
+                                            class="h-11 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-right text-base text-white placeholder:text-[#7190b1] hover:border-[#24497a] focus:border-[#8fd3ff] focus:bg-[#0a2540] focus:outline-none"
+                                            aria-label="Actual expense"
+                                        >
+                                        <button
+                                            type="button"
+                                            class="grid h-11 w-10 shrink-0 place-items-center rounded-lg border border-[#24497a] text-[#a9c1dc] hover:border-[#8fd3ff] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                                            aria-label="Open calculator for actual expense"
+                                            title="Open calculator"
+                                            @click="openCalculator(row, 'actual_amount', 'Actual expense')"
+                                        >
+                                            <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5" aria-hidden="true">
+                                                <rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" stroke-width="1.7" />
+                                                <path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </div>
                                 <div class="self-center px-2 text-right text-sm font-semibold sm:text-left">
                                     <span class="text-xs font-medium text-[#a9c1dc] sm:hidden">Difference · </span>
                                     <span :class="differenceClass(difference(row, 'expense'))">
@@ -840,6 +1121,87 @@ onBeforeUnmount(() => {
             >
                 Close
             </button>
+        </div>
+
+        <div
+            v-if="calculatorOpen"
+            class="fixed inset-0 z-30 grid place-items-center bg-[#06182c]/80 p-4 backdrop-blur-sm"
+            role="presentation"
+            @click.self="closeCalculator"
+            @keydown.esc.window="closeCalculator"
+        >
+            <section
+                class="w-full max-w-sm rounded-2xl border border-[#376092] bg-[#10305a] p-5 shadow-2xl"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="calculator-title"
+            >
+                <div class="flex items-center justify-between gap-4">
+                    <h2 id="calculator-title" class="text-lg font-semibold">{{ calculatorTitle }}</h2>
+                    <button
+                        type="button"
+                        class="rounded-lg px-3 py-2 text-sm text-[#a9c1dc] hover:bg-[#173a66] hover:text-white focus-visible:outline-2 focus-visible:outline-[#8fd3ff]"
+                        aria-label="Close calculator"
+                        @click="closeCalculator"
+                    >
+                        Close
+                    </button>
+                </div>
+                <label for="calculator-expression" class="sr-only">Calculation</label>
+                <input
+                    id="calculator-expression"
+                    ref="calculatorInput"
+                    v-model="calculatorExpression"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    autofocus
+                    class="mt-4 h-14 w-full rounded-lg border border-[#376092] bg-[#0a2540] px-4 text-right text-2xl text-white focus:border-[#8fd3ff] focus:outline-none"
+                    :aria-invalid="Boolean(calculatorError)"
+                    :aria-describedby="calculatorError ? 'calculator-help calculator-error' : 'calculator-help'"
+                    @input="calculatorError = ''"
+                    @keydown.enter.prevent="evaluateCalculator"
+                >
+                <p id="calculator-help" class="mt-2 text-xs text-[#a9c1dc]">
+                    Use +, −, ×, ÷, and parentheses.
+                </p>
+                <p
+                    v-if="calculatorError"
+                    id="calculator-error"
+                    class="mt-2 text-sm text-rose-300"
+                    role="alert"
+                >
+                    {{ calculatorError }}
+                </p>
+                <div class="mt-4 grid grid-cols-4 gap-2">
+                    <button
+                        v-for="key in calculatorKeys"
+                        :key="key"
+                        type="button"
+                        class="h-12 rounded-lg border border-[#376092] bg-[#0a2540]/60 text-base font-semibold text-white hover:border-[#8fd3ff] hover:bg-[#173a66] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                        :class="['Clear', 'Backspace', '='].includes(key) ? 'text-[#8fd3ff]' : ''"
+                        @click="handleCalculatorKey(key)"
+                    >
+                        {{ key === 'Backspace' ? 'Back' : key }}
+                    </button>
+                </div>
+                <div class="mt-4 flex justify-end gap-3">
+                    <button
+                        type="button"
+                        class="h-11 rounded-lg border border-[#376092] px-4 text-sm font-semibold text-[#a9c1dc] hover:border-[#8fd3ff] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                        @click="closeCalculator"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        class="h-11 rounded-lg bg-[#8fd3ff] px-4 text-sm font-semibold text-[#0a2540] hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                        @click="useCalculatorResult"
+                    >
+                        Use amount
+                    </button>
+                </div>
+            </section>
         </div>
     </main>
 </template>
