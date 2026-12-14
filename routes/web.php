@@ -15,6 +15,10 @@ Route::get('/', function () {
     return Inertia::render('Login');
 })->name('home');
 
+Route::get('/login', function () {
+    return Inertia::render('Login');
+})->middleware('guest')->name('login');
+
 Route::post('/login', function (Request $request) {
     $credentials = $request->validate([
         'email' => ['required', 'email'],
@@ -31,7 +35,7 @@ Route::post('/login', function (Request $request) {
     $request->session()->regenerate();
 
     return redirect()->intended(route('dashboard'));
-})->middleware('throttle:5,1')->name('login');
+})->middleware('throttle:5,1')->name('login.store');
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');

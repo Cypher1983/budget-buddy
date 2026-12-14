@@ -53,6 +53,7 @@ const csvText = ref('');
 const showCsv = ref(false);
 let saveTimer;
 let undoTimer;
+let savePending = false;
 
 const numeric = (value) => {
     const parsed = Number.parseFloat(String(value ?? '').replace(/,/g, ''));
@@ -156,6 +157,8 @@ function persistBudget(afterSuccess) {
     clearTimeout(saveTimer);
 
     if (form.processing) {
+        savePending = true;
+
         return;
     }
 
@@ -166,6 +169,8 @@ function persistBudget(afterSuccess) {
 
         return;
     }
+
+    const submittedData = JSON.parse(JSON.stringify(form.data()));
 
     form.transform((data) => ({
         currency: data.currency,
@@ -187,8 +192,10 @@ function persistBudget(afterSuccess) {
             saveStatus.value = 'saving';
         },
         onSuccess: () => {
-            form.defaults();
-            saveStatus.value = 'saved';
+            form.defaults(submittedData);
+            const hasUnsavedChanges = JSON.stringify(form.data()) !== JSON.stringify(submittedData);
+            form.isDirty = hasUnsavedChanges;
+            saveStatus.value = hasUnsavedChanges ? 'unsaved' : 'saved';
 
             if (afterSuccess) {
                 afterSuccess();
@@ -196,6 +203,13 @@ function persistBudget(afterSuccess) {
         },
         onError: () => {
             saveStatus.value = 'error';
+        },
+        onFinish: () => {
+            if (savePending) {
+                savePending = false;
+                clearTimeout(saveTimer);
+                saveTimer = setTimeout(() => persistBudget(), 0);
+            }
         },
     });
 }
@@ -368,7 +382,6 @@ onBeforeUnmount(() => {
                         Currency
                         <select
                             v-model="form.currency"
-                            :disabled="form.processing"
                             class="h-11 rounded-lg border border-[#24497a] bg-[#10305a] px-3 text-white focus:border-[#8fd3ff] focus:outline-none disabled:opacity-60"
                             aria-label="Currency"
                         >
@@ -511,7 +524,6 @@ onBeforeUnmount(() => {
                             Source
                             <input
                                 v-model="row.name"
-                                :disabled="form.processing"
                                 type="text"
                                 maxlength="120"
                                 placeholder="Income source"
@@ -523,7 +535,6 @@ onBeforeUnmount(() => {
                             Budgeted
                             <input
                                 v-model="row.budgeted_amount"
-                                :disabled="form.processing"
                                 type="number"
                                 min="0"
                                 step="0.01"
@@ -537,7 +548,6 @@ onBeforeUnmount(() => {
                             Actual
                             <input
                                 v-model="row.actual_amount"
-                                :disabled="form.processing"
                                 type="number"
                                 min="0"
                                 step="0.01"
@@ -610,7 +620,6 @@ onBeforeUnmount(() => {
                                     Item
                                     <input
                                         v-model="row.name"
-                                        :disabled="form.processing"
                                         type="text"
                                         maxlength="120"
                                         placeholder="Expense"
@@ -622,7 +631,6 @@ onBeforeUnmount(() => {
                                     Category
                                     <select
                                         v-model.number="row.category_id"
-                                        :disabled="form.processing"
                                         class="mt-1 h-11 w-full rounded-lg border border-[#24497a] bg-[#10305a] px-2 text-base text-white focus:border-[#8fd3ff] focus:outline-none"
                                         aria-label="Expense category"
                                     >
@@ -635,7 +643,6 @@ onBeforeUnmount(() => {
                                     Budgeted
                                     <input
                                         v-model="row.budgeted_amount"
-                                        :disabled="form.processing"
                                         type="number"
                                         min="0"
                                         step="0.01"
@@ -649,7 +656,6 @@ onBeforeUnmount(() => {
                                     Actual
                                     <input
                                         v-model="row.actual_amount"
-                                        :disabled="form.processing"
                                         type="number"
                                         min="0"
                                         step="0.01"
@@ -690,7 +696,7 @@ onBeforeUnmount(() => {
                 <div class="mt-4 flex flex-wrap items-center gap-3">
                     <select
                         v-model.number="selectedCategory"
-                        :disabled="form.processing || !categories.length"
+                        :disabled="!categories.length"
                         class="h-11 rounded-lg border border-[#24497a] bg-[#10305a] px-3 text-white focus:border-[#8fd3ff] focus:outline-none disabled:opacity-50"
                         aria-label="Category for new expense"
                     >
