@@ -1,8 +1,47 @@
 <?php
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return Inertia::render('Home');
+    if (Auth::check()) {
+        return redirect()->route('dashboard');
+    }
+
+    return Inertia::render('Login');
 })->name('home');
+
+Route::post('/login', function (Request $request) {
+    $credentials = $request->validate([
+        'email' => ['required', 'email'],
+        'password' => ['required', 'string'],
+        'remember' => ['sometimes', 'boolean'],
+    ]);
+
+    if (! Auth::attempt($request->only('email', 'password'), $request->boolean('remember'))) {
+        throw ValidationException::withMessages([
+            'email' => 'These credentials do not match our records.',
+        ]);
+    }
+
+    $request->session()->regenerate();
+
+    return redirect()->intended(route('dashboard'));
+})->middleware('throttle:5,1')->name('login');
+
+Route::get('/dashboard', function (Request $request) {
+    return Inertia::render('Dashboard', [
+        'user' => $request->user()->only('name', 'email'),
+    ]);
+})->middleware('auth')->name('dashboard');
+
+Route::post('/logout', function (Request $request) {
+    Auth::logout();
+    $request->session()->invalidate();
+    $request->session()->regenerateToken();
+
+    return redirect()->route('home');
+})->middleware('auth')->name('logout');
