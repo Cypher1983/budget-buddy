@@ -1,8 +1,9 @@
 <?php
 
+use App\Http\Controllers\DashboardController;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
@@ -32,11 +33,12 @@ Route::post('/login', function (Request $request) {
     return redirect()->intended(route('dashboard'));
 })->middleware('throttle:5,1')->name('login');
 
-Route::get('/dashboard', function (Request $request) {
-    return Inertia::render('Dashboard', [
-        'user' => $request->user()->only('name', 'email'),
-    ]);
-})->middleware('auth')->name('dashboard');
+Route::middleware('auth')->group(function () {
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::put('/dashboard/{month}/entries', [DashboardController::class, 'update'])
+        ->where('month', '\d{4}-\d{2}')
+        ->name('dashboard.update');
+});
 
 Route::post('/logout', function (Request $request) {
     Auth::logout();

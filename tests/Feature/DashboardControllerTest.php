@@ -1,0 +1,187 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BudgetCategory;
+use App\Models\MonthlyBudget;
+use App\Models\User;
+use Database\Seeders\BudgetCategorySeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+class DashboardControllerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_dashboard_renders_an_empty_budget_for_the_selected_month(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->get('/dashboard?month=2026-12');
+
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->where('budget.month', '2026-12')
+            ->where('budget.currency', 'ZAR')
+            ->where('budget.income', [])
+            ->where('budget.expenses', [])
+            ->has('categories', 9));
+        $this->assertDatabaseHas('monthly_budgets', [
+            'user_id' => $user->id,
+            'month_start' => '2026-12-01',
+            'currency' => 'ZAR',
+        ]);
+    }
+
+    public function test_budget_updates_persist_entries_and_currency(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+        $housing = BudgetCategory::query()->where('name', 'Housing')->firstOrFail();
+
+        $this->actingAs($user)->get('/dashboard?month=2026-12');
+
+        $response = $this->put('/dashboard/2026-12/entries', [
+            'currency' => 'USD',
+            'income' => [
+                ['name' => 'Salary', 'budgeted_amount' => '5000.00', 'actual_amount' => '4900.00'],
+            ],
+            'expenses' => [
+                [
+                    'name' => 'Rent',
+                    'category_id' => $housing->id,
+                    'budgeted_amount' => '1800.00',
+                    'actual_amount' => '1800.00',
+                ],
+            ],
+        ]);
+
+        $response->assertRedirect('/dashboard?month=2026-12');
+        $budget = MonthlyBudget::query()
+            ->where('user_id', $user->id)
+            ->where('month_start', '2026-12-01')
+            ->firstOrFail();
+        $this->assertDatabaseHas('monthly_budgets', [
+            'id' => $budget->id,
+            'currency' => 'USD',
+        ]);
+        $this->assertDatabaseHas('budget_entries', [
+            'monthly_budget_id' => $budget->id,
+            'category_id' => null,
+            'entry_type' => 'income',
+            'name' => 'Salary',
+            'budgeted_amount' => '5000.00',
+            'actual_amount' => '4900.00',
+        ]);
+        $this->assertDatabaseHas('budget_entries', [
+            'monthly_budget_id' => $budget->id,
+            'category_id' => $housing->id,
+            'entry_type' => 'expense',
+            'name' => 'Rent',
+            'budgeted_amount' => '1800.00',
+            'actual_amount' => '1800.00',
+        ]);
+    }
+
+    public function test_new_month_copies_planned_entries_and_clears_actuals(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+        $food = BudgetCategory::query()->where('name', 'Food')->firstOrFail();
+
+        $this->actingAs($user)->get('/dashboard?month=2026-12');
+        $this->put('/dashboard/2026-12/entries', [
+            'currency' => 'EUR',
+            'income' => [
+                ['name' => 'Pay', 'budgeted_amount' => '3000.00', 'actual_amount' => '2900.00'],
+            ],
+            'expenses' => [
+                [
+                    'name' => 'Groceries',
+                    'category_id' => $food->id,
+                    'budgeted_amount' => '400.00',
+                    'actual_amount' => '325.50',
+                ],
+            ],
+        ])->assertRedirect();
+
+        $response = $this->get('/dashboard?month=2027-01&from=2026-12');
+
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('budget.month', '2027-01')
+            ->where('budget.currency', 'EUR')
+            ->where('budget.income.0.actual_amount', null)
+            ->where('budget.expenses.0.actual_amount', null)
+            ->where('budget.expenses.0.budgeted_amount', '400.00'));
+        $targetBudget = MonthlyBudget::query()
+            ->where('user_id', $user->id)
+            ->where('month_start', '2027-01-01')
+            ->firstOrFail();
+        $this->assertDatabaseHas('budget_entries', [
+            'monthly_budget_id' => $targetBudget->id,
+            'category_id' => $food->id,
+            'entry_type' => 'expense',
+            'name' => 'Groceries',
+            'budgeted_amount' => '400.00',
+            'actual_amount' => null,
+        ]);
+    }
+
+    public function test_user_cannot_update_another_users_monthly_budget(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $owner = User::factory()->create();
+        $otherUser = User::factory()->create();
+
+        $this->actingAs($owner)->get('/dashboard?month=2026-12');
+        $budget = MonthlyBudget::query()->where('user_id', $owner->id)->firstOrFail();
+        $entry = $budget->entries()->create([
+            'entry_type' => 'income',
+            'name' => 'Private salary',
+            'budgeted_amount' => '1000.00',
+        ]);
+
+        $this->actingAs($otherUser)
+            ->put('/dashboard/2026-12/entries', [
+                'currency' => 'ZAR',
+                'income' => [],
+                'expenses' => [],
+            ])
+            ->assertNotFound();
+
+        $this->assertModelExists($entry);
+    }
+
+    public function test_invalid_category_does_not_replace_existing_entries(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->get('/dashboard?month=2026-12');
+        $budget = MonthlyBudget::query()->where('user_id', $user->id)->firstOrFail();
+        $existingEntry = $budget->entries()->create([
+            'entry_type' => 'income',
+            'name' => 'Existing income',
+            'budgeted_amount' => '1000.00',
+        ]);
+
+        $this->from('/dashboard?month=2026-12')
+            ->put('/dashboard/2026-12/entries', [
+                'currency' => 'ZAR',
+                'income' => [],
+                'expenses' => [
+                    [
+                        'name' => 'Invalid expense',
+                        'category_id' => 99999,
+                        'budgeted_amount' => '10.00',
+                        'actual_amount' => null,
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('expenses.0.category_id');
+
+        $this->assertModelExists($existingEntry);
+    }
+}
