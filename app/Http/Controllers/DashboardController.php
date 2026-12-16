@@ -15,12 +15,17 @@ use Inertia\Response;
 
 class DashboardController extends Controller
 {
+    private const int MONTH_RANGE_YEARS = 5;
+
     private const array CURRENCIES = ['ZAR', 'USD', 'EUR', 'GBP'];
 
     public function index(Request $request): Response
     {
+        $earliestMonth = now()->subYears(self::MONTH_RANGE_YEARS)->format('Y-m');
+        $latestMonth = now()->addYears(self::MONTH_RANGE_YEARS)->format('Y-m');
+
         $validated = $request->validate([
-            'month' => ['nullable', 'date_format:Y-m'],
+            'month' => ['nullable', 'date_format:Y-m', 'after_or_equal:'.$earliestMonth, 'before_or_equal:'.$latestMonth],
             'from' => ['nullable', 'date_format:Y-m'],
         ]);
 
