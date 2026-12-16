@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -22,11 +23,8 @@ class DashboardController extends Controller
 
     public function index(Request $request): Response
     {
-        $earliestMonth = now()->subYears(self::MONTH_RANGE_YEARS)->format('Y-m');
-        $latestMonth = now()->addYears(self::MONTH_RANGE_YEARS)->format('Y-m');
-
         $validated = $request->validate([
-            'month' => ['nullable', 'date_format:Y-m', 'after_or_equal:'.$earliestMonth, 'before_or_equal:'.$latestMonth],
+            'month' => ['nullable', ...$this->monthRules()],
             'from' => ['nullable', 'date_format:Y-m'],
         ]);
 
@@ -34,43 +32,36 @@ class DashboardController extends Controller
         $user = $request->user();
         $month = $validated['month'] ?? now()->format('Y-m');
 
-        $budget = DB::transaction(function () use ($user, $month, $validated): MonthlyBudget {
-            $budget = $user->monthlyBudgets()->firstOrCreate(
-                ['month_start' => $month.'-01'],
-                ['currency' => 'ZAR'],
-            );
+        $budget = $user->monthlyBudgets()->where('month_start', $month.'-01')->first();
+        $persisted = $budget !== null;
+        $entries = collect();
 
-            if ($budget->wasRecentlyCreated && isset($validated['from'])) {
-                $sourceBudget = $user->monthlyBudgets()
-                    ->where('month_start', $validated['from'].'-01')
-                    ->first();
+        if ($persisted) {
+            $entries = $budget->entries()->orderBy('sort_order')->orderBy('id')->get();
+        } else {
+            $budget = new MonthlyBudget(['currency' => 'ZAR']);
+            $sourceBudget = isset($validated['from'])
+                ? $user->monthlyBudgets()->where('month_start', $validated['from'].'-01')->first()
+                : null;
 
-                if ($sourceBudget !== null) {
-                    $budget->currency = $sourceBudget->currency;
-                    $budget->save();
-
-                    foreach ($sourceBudget->entries()->orderBy('sort_order')->orderBy('id')->get() as $entry) {
-                        $budget->entries()->create([
-                            'category_id' => $entry->category_id,
-                            'entry_type' => $entry->entry_type,
-                            'name' => $entry->name,
-                            'budgeted_amount' => $entry->budgeted_amount,
-                            'actual_amount' => null,
-                            'sort_order' => $entry->sort_order,
-                        ]);
-                    }
-                }
+            if ($sourceBudget !== null) {
+                $budget->currency = $sourceBudget->currency;
+                $entries = $sourceBudget->entries()->orderBy('sort_order')->orderBy('id')->get()
+                    ->map(fn (BudgetEntry $entry): BudgetEntry => new BudgetEntry([
+                        'category_id' => $entry->category_id,
+                        'entry_type' => $entry->entry_type,
+                        'name' => $entry->name,
+                        'budgeted_amount' => $entry->budgeted_amount,
+                        'actual_amount' => null,
+                    ]));
             }
-
-            return $budget;
-        });
-
-        $entries = $budget->entries()->orderBy('sort_order')->orderBy('id')->get();
+        }
 
         return Inertia::render('Dashboard', [
             'user' => $user->only('name', 'email'),
             'budget' => [
                 'month' => $month,
+                'persisted' => $persisted,
                 'currency' => $budget->currency,
                 'revision' => $budget->revision,
                 'income' => $entries
@@ -99,6 +90,18 @@ class DashboardController extends Controller
         ]);
     }
 
+    /**
+     * @return list<string>
+     */
+    private function monthRules(): array
+    {
+        return [
+            'date_format:Y-m',
+            'after_or_equal:'.now()->subYears(self::MONTH_RANGE_YEARS)->format('Y-m'),
+            'before_or_equal:'.now()->addYears(self::MONTH_RANGE_YEARS)->format('Y-m'),
+        ];
+    }
+
     public function update(Request $request, string $month): RedirectResponse
     {
         $validated = $request->validate([
@@ -117,9 +120,12 @@ class DashboardController extends Controller
 
         /** @var User $user */
         $user = $request->user();
-        $budget = $user->monthlyBudgets()
-            ->where('month_start', $month.'-01')
-            ->firstOrFail();
+        abort_unless(Validator::make(['month' => $month], ['month' => $this->monthRules()])->passes(), 404);
+
+        $budget = $user->monthlyBudgets()->firstOrCreate(
+            ['month_start' => $month.'-01'],
+            ['currency' => $validated['currency']],
+        );
 
         $saved = DB::transaction(function () use ($budget, $validated): bool {
             $updated = MonthlyBudget::query()
