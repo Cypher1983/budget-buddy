@@ -180,7 +180,10 @@ function calculateExpression(expression) {
     return Math.round((result + Number.EPSILON) * 100) / 100;
 }
 
+let calculatorOpener = null;
+
 function openCalculator(row, field, title) {
+    calculatorOpener = document.activeElement;
     calculatorTarget.value = { row, field };
     calculatorTitle.value = title;
     calculatorExpression.value = String(row[field] ?? '');
@@ -200,6 +203,29 @@ function closeCalculator() {
     calculatorOpen.value = false;
     calculatorTarget.value = null;
     calculatorError.value = '';
+
+    const opener = calculatorOpener;
+    calculatorOpener = null;
+    nextTick(() => opener?.focus?.());
+}
+
+function trapCalculatorFocus(event) {
+    const focusable = [...event.currentTarget.querySelectorAll('button:not([disabled]), input:not([disabled])')];
+
+    if (!focusable.length) {
+        return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+    }
 }
 
 function appendCalculatorValue(value) {
@@ -575,7 +601,7 @@ onBeforeUnmount(() => {
     <Head title="Budget planner" />
 
     <main class="min-h-screen bg-[#0a2540] text-white">
-        <header class="border-b border-[#24497a]">
+        <header class="border-b border-[#24497a]" :inert="calculatorOpen || undefined">
             <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
                 <Link href="/dashboard" class="flex items-center gap-3 text-lg font-semibold tracking-tight">
                     <span class="grid h-10 w-10 place-items-center rounded-xl bg-[#8fd3ff] text-[#0a2540]">
@@ -623,7 +649,7 @@ onBeforeUnmount(() => {
             </div>
         </header>
 
-        <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8" :inert="calculatorOpen || undefined">
             <section class="py-10 sm:py-14">
                 <div class="flex flex-wrap items-end justify-between gap-4">
                     <div>
@@ -1135,6 +1161,7 @@ onBeforeUnmount(() => {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="calculator-title"
+                @keydown.tab="trapCalculatorFocus"
             >
                 <div class="flex items-center justify-between gap-4">
                     <h2 id="calculator-title" class="text-lg font-semibold">{{ calculatorTitle }}</h2>
