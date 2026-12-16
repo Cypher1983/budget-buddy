@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 
 const props = defineProps({
@@ -46,6 +46,7 @@ const form = useForm({
 });
 
 const selectedMonth = ref(props.budget.month);
+const frozenGroups = reactive({});
 const selectedCategory = ref(props.categories[0]?.id ?? null);
 const saveStatus = ref('saved');
 const undoNotice = ref('');
@@ -352,6 +353,8 @@ function formatMoney(value) {
         maximumFractionDigits: 2,
     }).format(value);
 }
+
+const groupOf = (row) => frozenGroups[row.key] ?? row.category_id;
 
 function difference(row, type) {
     if (row.actual_amount === '' || row.actual_amount === null || row.actual_amount === undefined) {
@@ -905,14 +908,14 @@ onBeforeUnmount(() => {
                     Add expense rows to see a category breakdown.
                 </div>
                 <div v-for="category in categories" :key="category.id" class="mb-7">
-                    <template v-if="form.expenses.some((row) => row.category_id === category.id)">
+                    <template v-if="form.expenses.some((row) => groupOf(row) === category.id)">
                         <h3 class="mb-3 flex items-center gap-2 text-lg font-semibold text-[#8fd3ff]">
                             <span class="h-2.5 w-2.5 rounded-sm" :style="{ backgroundColor: category.color }"></span>
                             {{ category.name }}
                         </h3>
                         <div class="space-y-3">
                             <div
-                                v-for="(row, index) in form.expenses.filter((expense) => expense.category_id === category.id)"
+                                v-for="(row, index) in form.expenses.filter((expense) => groupOf(expense) === category.id)"
                                 :key="row.key"
                                 class="grid grid-cols-2 gap-3 rounded-xl border border-[#24497a] bg-[#10305a]/70 p-3 sm:grid-cols-[minmax(150px,1.2fr)_minmax(140px,1fr)_repeat(3,minmax(100px,.8fr))_auto] sm:items-end"
                             >
@@ -931,6 +934,8 @@ onBeforeUnmount(() => {
                                     Category
                                     <select
                                         v-model.number="row.category_id"
+                                        @focus="frozenGroups[row.key] = row.category_id"
+                                        @blur="delete frozenGroups[row.key]"
                                         class="mt-1 h-11 w-full rounded-lg border border-[#24497a] bg-[#10305a] px-2 text-base text-white focus:border-[#8fd3ff] focus:outline-none"
                                         aria-label="Expense category"
                                     >
