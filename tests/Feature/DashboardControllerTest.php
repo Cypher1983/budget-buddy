@@ -184,4 +184,26 @@ class DashboardControllerTest extends TestCase
 
         $this->assertModelExists($existingEntry);
     }
+
+    public function test_months_outside_the_supported_range_are_rejected_without_creating_budgets(): void
+    {
+        $user = User::factory()->create();
+
+        foreach (['0001-01', '9999-12', now()->subYears(6)->format('Y-m'), now()->addYears(6)->format('Y-m')] as $month) {
+            $this->actingAs($user)
+                ->get('/dashboard?month='.$month)
+                ->assertSessionHasErrors('month');
+        }
+
+        $this->assertDatabaseCount('monthly_budgets', 0);
+    }
+
+    public function test_months_at_the_edge_of_the_supported_range_are_accepted(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->get('/dashboard?month='.now()->addYears(5)->format('Y-m'))
+            ->assertOk();
+    }
 }
