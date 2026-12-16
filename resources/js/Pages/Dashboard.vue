@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 
 const props = defineProps({
@@ -58,9 +58,12 @@ const calculatorExpression = ref('');
 const calculatorError = ref('');
 const calculatorTarget = ref(null);
 const calculatorInput = ref(null);
+const summarySentinel = ref(null);
+const showStickySummary = ref(false);
 let saveTimer;
 let undoTimer;
 let savePending = false;
+let summaryObserver;
 
 const numeric = (value) => {
     const parsed = Number.parseFloat(String(value ?? '').replace(/,/g, ''));
@@ -398,6 +401,7 @@ function persistBudget(afterSuccess) {
 
     form.transform((data) => ({
         currency: data.currency,
+        revision: props.budget.revision,
         income: data.income.map(({ name, budgeted_amount, actual_amount }) => ({
             name,
             budgeted_amount,
@@ -568,9 +572,21 @@ watch(
     { deep: true },
 );
 
+onMounted(() => {
+    if (!summarySentinel.value || typeof IntersectionObserver === 'undefined') {
+        return;
+    }
+
+    summaryObserver = new IntersectionObserver(([entry]) => {
+        showStickySummary.value = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+    });
+    summaryObserver.observe(summarySentinel.value);
+});
+
 onBeforeUnmount(() => {
     clearTimeout(saveTimer);
     clearTimeout(undoTimer);
+    summaryObserver?.disconnect();
 });
 </script>
 
@@ -625,6 +641,38 @@ onBeforeUnmount(() => {
                 </div>
             </div>
         </header>
+
+        <div
+            v-if="showStickySummary"
+            class="fixed inset-x-0 top-0 z-40 border-b border-[#24497a] bg-[#0a2540]/95 shadow-lg backdrop-blur"
+            role="region"
+            aria-label="Monthly budget summary"
+        >
+            <div class="mx-auto flex max-w-7xl items-center gap-6 overflow-x-auto px-4 py-3 sm:px-6 lg:px-8">
+                <div class="shrink-0">
+                    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-[#8fd3ff]">Left over</p>
+                    <p class="text-xl font-semibold leading-tight">{{ formatMoney(displayedBalance) }}</p>
+                </div>
+                <div class="grid min-w-[520px] flex-1 grid-cols-4 gap-4">
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ formatMoney(plannedIncome) }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Income</p>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ formatMoney(plannedExpenses) }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Budgeted spending</p>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ formatMoney(actualExpenses) }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Spent so far</p>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ savingsRate === null ? '—' : `${savingsRate}%` }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Savings rate</p>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <section class="py-10 sm:py-14">
@@ -725,6 +773,7 @@ onBeforeUnmount(() => {
                         </span>
                     </div>
                 </div>
+                <div ref="summarySentinel" aria-hidden="true" class="h-px"></div>
             </section>
 
             <section class="border-t border-[#24497a] py-10 sm:py-12">
