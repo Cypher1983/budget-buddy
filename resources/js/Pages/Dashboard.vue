@@ -578,7 +578,8 @@ function undoLastChange() {
 }
 
 async function copyCsv() {
-    const quote = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const neutralizeFormula = (value) => (/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
+    const quote = (value) => `"${neutralizeFormula(String(value ?? '')).replace(/"/g, '""')}"`;
     const lines = [
         ['Type', 'Category', 'Item', 'Budgeted', 'Actual'].map(quote).join(','),
         ...form.income.map((row) => [
