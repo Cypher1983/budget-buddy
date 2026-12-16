@@ -31,7 +31,7 @@ const currencies = [
 let rowSequence = 0;
 const createRowKey = () => `new-${Date.now()}-${rowSequence++}`;
 const mapEntry = (entry) => ({
-    key: `entry-${entry.id}`,
+    key: entry.id === null || entry.id === undefined ? createRowKey() : `entry-${entry.id}`,
     name: entry.name ?? '',
     category_id: entry.category_id === null || entry.category_id === undefined
         ? null
@@ -616,6 +616,11 @@ watch(
 );
 
 onMounted(() => {
+    if (!props.budget.persisted && (form.income.length || form.expenses.length)) {
+        form.defaults({ ...form.data(), income: [], expenses: [] });
+        scheduleSave();
+    }
+
     if (!summarySentinel.value || typeof IntersectionObserver === 'undefined') {
         return;
     }
