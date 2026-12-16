@@ -14,6 +14,10 @@ class MonthlyBudget extends Model
         'currency',
     ];
 
+    protected $attributes = [
+        'revision' => 0,
+    ];
+
     protected function casts(): array
     {
         return [

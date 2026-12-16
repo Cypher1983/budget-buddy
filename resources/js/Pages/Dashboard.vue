@@ -398,6 +398,7 @@ function persistBudget(afterSuccess) {
 
     form.transform((data) => ({
         currency: data.currency,
+        revision: props.budget.revision,
         income: data.income.map(({ name, budgeted_amount, actual_amount }) => ({
             name,
             budgeted_amount,
