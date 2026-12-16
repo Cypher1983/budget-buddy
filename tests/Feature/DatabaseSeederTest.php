@@ -69,4 +69,23 @@ class DatabaseSeederTest extends TestCase
 
         $this->seed(AdminUserSeeder::class);
     }
+
+    public function test_admin_user_seeder_does_not_overwrite_an_existing_admin_password(): void
+    {
+        config([
+            'seeding.admin.name' => 'Admin',
+            'seeding.admin.email' => 'admin@budgetbuddy.app',
+            'seeding.admin.password' => 'original-admin-password',
+        ]);
+
+        $this->seed(AdminUserSeeder::class);
+
+        config(['seeding.admin.password' => 'different-admin-password']);
+
+        $this->seed(AdminUserSeeder::class);
+
+        $admin = User::query()->where('email', 'admin@budgetbuddy.app')->firstOrFail();
+
+        $this->assertTrue(Hash::check('original-admin-password', $admin->password));
+    }
 }
