@@ -14,7 +14,7 @@ class DashboardControllerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_dashboard_renders_an_empty_budget_for_the_selected_month(): void
+    public function test_dashboard_renders_an_empty_budget_without_creating_one(): void
     {
         $this->seed(BudgetCategorySeeder::class);
         $user = User::factory()->create();
@@ -27,12 +27,10 @@ class DashboardControllerTest extends TestCase
             ->where('budget.currency', 'ZAR')
             ->where('budget.income', [])
             ->where('budget.expenses', [])
+            ->where('budget.persisted', false)
+            ->where('budget.revision', 0)
             ->has('categories', 9));
-        $this->assertDatabaseHas('monthly_budgets', [
-            'user_id' => $user->id,
-            'month_start' => '2026-12-01',
-            'currency' => 'ZAR',
-        ]);
+        $this->assertDatabaseCount('monthly_budgets', 0);
     }
 
     public function test_budget_updates_persist_entries_and_currency(): void
@@ -41,9 +39,7 @@ class DashboardControllerTest extends TestCase
         $user = User::factory()->create();
         $housing = BudgetCategory::query()->where('name', 'Housing')->firstOrFail();
 
-        $this->actingAs($user)->get('/dashboard?month=2026-12');
-
-        $response = $this->put('/dashboard/2026-12/entries', [
+        $response = $this->actingAs($user)->put('/dashboard/2026-12/entries', [
             'currency' => 'USD',
             'revision' => 0,
             'income' => [
@@ -92,8 +88,7 @@ class DashboardControllerTest extends TestCase
         $user = User::factory()->create();
         $food = BudgetCategory::query()->where('name', 'Food')->firstOrFail();
 
-        $this->actingAs($user)->get('/dashboard?month=2026-12');
-        $this->put('/dashboard/2026-12/entries', [
+        $this->actingAs($user)->put('/dashboard/2026-12/entries', [
             'currency' => 'EUR',
             'revision' => 0,
             'income' => [
@@ -113,32 +108,22 @@ class DashboardControllerTest extends TestCase
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('budget.month', '2027-01')
+            ->where('budget.persisted', false)
             ->where('budget.currency', 'EUR')
             ->where('budget.income.0.actual_amount', null)
             ->where('budget.expenses.0.actual_amount', null)
             ->where('budget.expenses.0.budgeted_amount', '400.00'));
-        $targetBudget = MonthlyBudget::query()
-            ->where('user_id', $user->id)
-            ->where('month_start', '2027-01-01')
-            ->firstOrFail();
-        $this->assertDatabaseHas('budget_entries', [
-            'monthly_budget_id' => $targetBudget->id,
-            'category_id' => $food->id,
-            'entry_type' => 'expense',
-            'name' => 'Groceries',
-            'budgeted_amount' => '400.00',
-            'actual_amount' => null,
-        ]);
+
+        $this->assertDatabaseMissing('monthly_budgets', ['month_start' => '2027-01-01']);
     }
 
-    public function test_user_cannot_update_another_users_monthly_budget(): void
+    public function test_saving_never_touches_another_users_monthly_budget(): void
     {
         $this->seed(BudgetCategorySeeder::class);
         $owner = User::factory()->create();
         $otherUser = User::factory()->create();
 
-        $this->actingAs($owner)->get('/dashboard?month=2026-12');
-        $budget = MonthlyBudget::query()->where('user_id', $owner->id)->firstOrFail();
+        $budget = $owner->monthlyBudgets()->create(['month_start' => '2026-12-01', 'currency' => 'ZAR']);
         $entry = $budget->entries()->create([
             'entry_type' => 'income',
             'name' => 'Private salary',
@@ -147,14 +132,28 @@ class DashboardControllerTest extends TestCase
 
         $this->actingAs($otherUser)
             ->put('/dashboard/2026-12/entries', [
-                'currency' => 'ZAR',
+                'currency' => 'USD',
                 'revision' => 0,
                 'income' => [],
                 'expenses' => [],
             ])
-            ->assertNotFound();
+            ->assertSessionHasNoErrors();
 
         $this->assertModelExists($entry);
+        $this->assertSame('ZAR', $budget->fresh()->currency);
+        $this->assertSame(0, $budget->fresh()->revision);
+        $this->assertDatabaseHas('monthly_budgets', ['user_id' => $otherUser->id, 'currency' => 'USD', 'revision' => 1]);
+    }
+
+    public function test_saving_a_month_outside_the_supported_range_is_not_found(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->put('/dashboard/9999-12/entries', ['currency' => 'ZAR', 'revision' => 0, 'income' => [], 'expenses' => []])
+            ->assertNotFound();
+
+        $this->assertDatabaseCount('monthly_budgets', 0);
     }
 
     public function test_invalid_category_does_not_replace_existing_entries(): void
@@ -162,15 +161,14 @@ class DashboardControllerTest extends TestCase
         $this->seed(BudgetCategorySeeder::class);
         $user = User::factory()->create();
 
-        $this->actingAs($user)->get('/dashboard?month=2026-12');
-        $budget = MonthlyBudget::query()->where('user_id', $user->id)->firstOrFail();
+        $budget = $user->monthlyBudgets()->create(['month_start' => '2026-12-01', 'currency' => 'ZAR']);
         $existingEntry = $budget->entries()->create([
             'entry_type' => 'income',
             'name' => 'Existing income',
             'budgeted_amount' => '1000.00',
         ]);
 
-        $this->from('/dashboard?month=2026-12')
+        $this->actingAs($user)->from('/dashboard?month=2026-12')
             ->put('/dashboard/2026-12/entries', [
                 'currency' => 'ZAR',
                 'revision' => 0,
@@ -194,8 +192,7 @@ class DashboardControllerTest extends TestCase
         $this->seed(BudgetCategorySeeder::class);
         $user = User::factory()->create();
 
-        $this->actingAs($user)->get('/dashboard?month=2026-12');
-        $budget = MonthlyBudget::query()->where('user_id', $user->id)->firstOrFail();
+        $budget = $user->monthlyBudgets()->create(['month_start' => '2026-12-01', 'currency' => 'ZAR']);
 
         $payload = [
             'currency' => 'ZAR',
@@ -204,7 +201,7 @@ class DashboardControllerTest extends TestCase
             'expenses' => [],
         ];
 
-        $this->from('/dashboard?month=2026-12')
+        $this->actingAs($user)->from('/dashboard?month=2026-12')
             ->put('/dashboard/2026-12/entries', $payload)
             ->assertSessionHasNoErrors();
 
