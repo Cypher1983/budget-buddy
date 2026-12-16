@@ -3,7 +3,9 @@
 use App\Http\Controllers\DashboardController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
@@ -26,16 +28,27 @@ Route::post('/login', function (Request $request) {
         'remember' => ['sometimes', 'boolean'],
     ]);
 
+    $throttleKey = Str::transliterate(Str::lower($credentials['email']).'|'.$request->ip());
+
+    if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+        throw ValidationException::withMessages([
+            'email' => 'Too many sign-in attempts. Try again in '.RateLimiter::availableIn($throttleKey).' seconds.',
+        ]);
+    }
+
     if (! Auth::attempt($request->only('email', 'password'), $request->boolean('remember'))) {
+        RateLimiter::hit($throttleKey);
+
         throw ValidationException::withMessages([
             'email' => 'These credentials do not match our records.',
         ]);
     }
 
+    RateLimiter::clear($throttleKey);
     $request->session()->regenerate();
 
     return redirect()->intended(route('dashboard'));
-})->middleware('throttle:5,1')->name('login.store');
+})->name('login.store');
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
