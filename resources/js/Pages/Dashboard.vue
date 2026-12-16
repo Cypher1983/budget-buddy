@@ -693,6 +693,12 @@ onBeforeUnmount(() => {
                         </select>
                     </label>
                     <span class="hidden text-sm text-[#a9c1dc] sm:inline">{{ user.name }}</span>
+                    <Link
+                        href="/account/password"
+                        class="grid h-11 place-items-center rounded-lg border border-[#24497a] px-3 text-sm font-medium hover:border-[#8fd3ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
+                    >
+                        Account
+                    </Link>
                     <button
                         type="button"
                         class="h-11 rounded-lg border border-[#24497a] px-3 text-sm font-medium hover:border-[#8fd3ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff]"
