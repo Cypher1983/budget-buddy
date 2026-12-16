@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 
 const props = defineProps({
@@ -46,6 +46,7 @@ const form = useForm({
 });
 
 const selectedMonth = ref(props.budget.month);
+const frozenGroups = reactive({});
 const selectedCategory = ref(props.categories[0]?.id ?? null);
 const saveStatus = ref('saved');
 const undoNotice = ref('');
@@ -57,9 +58,12 @@ const calculatorExpression = ref('');
 const calculatorError = ref('');
 const calculatorTarget = ref(null);
 const calculatorInput = ref(null);
+const summarySentinel = ref(null);
+const showStickySummary = ref(false);
 let saveTimer;
 let undoTimer;
 let savePending = false;
+let summaryObserver;
 
 const numeric = (value) => {
     const parsed = Number.parseFloat(String(value ?? '').replace(/,/g, ''));
@@ -376,6 +380,8 @@ function formatMoney(value) {
     }).format(value);
 }
 
+const groupOf = (row) => frozenGroups[row.key] ?? row.category_id;
+
 function difference(row, type) {
     if (row.actual_amount === '' || row.actual_amount === null || row.actual_amount === undefined) {
         return null;
@@ -421,6 +427,7 @@ function persistBudget(afterSuccess) {
 
     form.transform((data) => ({
         currency: data.currency,
+        revision: props.budget.revision,
         income: data.income.map(({ name, budgeted_amount, actual_amount }) => ({
             name,
             budgeted_amount,
@@ -459,6 +466,18 @@ function persistBudget(afterSuccess) {
             }
         },
     });
+}
+
+function shiftMonth(offset) {
+    const match = /^(\d{4})-(\d{2})$/.exec(selectedMonth.value);
+
+    if (!match) {
+        return;
+    }
+
+    const shifted = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1 + offset, 1));
+    selectedMonth.value = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`;
+    changeMonth();
 }
 
 function changeMonth() {
@@ -510,13 +529,17 @@ function addIncome() {
 }
 
 function addExpense(categoryId) {
+    const key = createRowKey();
+
     form.expenses.push({
-        key: createRowKey(),
+        key,
         name: '',
         category_id: categoryId,
         budgeted_amount: '',
         actual_amount: '',
     });
+
+    nextTick(() => document.getElementById(`${key}-name`)?.focus());
 }
 
 function removeRow(type, index) {
@@ -591,9 +614,21 @@ watch(
     { deep: true },
 );
 
+onMounted(() => {
+    if (!summarySentinel.value || typeof IntersectionObserver === 'undefined') {
+        return;
+    }
+
+    summaryObserver = new IntersectionObserver(([entry]) => {
+        showStickySummary.value = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+    });
+    summaryObserver.observe(summarySentinel.value);
+});
+
 onBeforeUnmount(() => {
     clearTimeout(saveTimer);
     clearTimeout(undoTimer);
+    summaryObserver?.disconnect();
 });
 </script>
 
@@ -614,17 +649,37 @@ onBeforeUnmount(() => {
                 </Link>
 
                 <div class="flex flex-wrap items-center gap-3">
-                    <label class="flex items-center gap-2 text-sm text-[#a9c1dc]">
-                        Month
-                        <input
-                            v-model="selectedMonth"
-                            type="month"
+                    <div class="flex items-center gap-2 text-sm text-[#a9c1dc]">
+                        <button
+                            type="button"
                             :disabled="form.processing"
-                            class="h-11 rounded-lg border border-[#24497a] bg-[#10305a] px-3 text-white focus:border-[#8fd3ff] focus:outline-none disabled:opacity-60"
-                            aria-label="Budget month"
-                            @change="changeMonth"
+                        class="grid h-11 w-11 place-items-center rounded-lg border border-[#24497a] bg-[#10305a] text-white hover:border-[#8fd3ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff] disabled:opacity-60"
+                            aria-label="Previous month"
+                            @click="shiftMonth(-1)"
                         >
-                    </label>
+                            &lsaquo;
+                        </button>
+                        <label class="flex items-center gap-2">
+                            Month
+                            <input
+                                v-model="selectedMonth"
+                                type="month"
+                                :disabled="form.processing"
+                                class="h-11 rounded-lg border border-[#24497a] bg-[#10305a] px-3 text-white focus:border-[#8fd3ff] focus:outline-none disabled:opacity-60"
+                                aria-label="Budget month"
+                                @change="changeMonth"
+                            >
+                        </label>
+                        <button
+                            type="button"
+                            :disabled="form.processing"
+                        class="grid h-11 w-11 place-items-center rounded-lg border border-[#24497a] bg-[#10305a] text-white hover:border-[#8fd3ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff] disabled:opacity-60"
+                            aria-label="Next month"
+                            @click="shiftMonth(1)"
+                        >
+                            &rsaquo;
+                        </button>
+                    </div>
                     <label class="flex items-center gap-2 text-sm text-[#a9c1dc]">
                         Currency
                         <select
@@ -648,6 +703,39 @@ onBeforeUnmount(() => {
                 </div>
             </div>
         </header>
+
+        <div
+            v-if="showStickySummary"
+            :inert="calculatorOpen || undefined"
+            class="fixed inset-x-0 top-0 z-40 border-b border-[#24497a] bg-[#0a2540]/95 shadow-lg backdrop-blur"
+            role="region"
+            aria-label="Monthly budget summary"
+        >
+            <div class="mx-auto flex max-w-7xl items-center gap-6 overflow-x-auto px-4 py-3 sm:px-6 lg:px-8">
+                <div class="shrink-0">
+                    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-[#8fd3ff]">Left over</p>
+                    <p class="text-xl font-semibold leading-tight">{{ formatMoney(displayedBalance) }}</p>
+                </div>
+                <div class="grid min-w-[520px] flex-1 grid-cols-4 gap-4">
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ formatMoney(plannedIncome) }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Income</p>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ formatMoney(plannedExpenses) }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Budgeted spending</p>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ formatMoney(actualExpenses) }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Spent so far</p>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold leading-tight">{{ savingsRate === null ? '—' : `${savingsRate}%` }}</p>
+                        <p class="text-xs text-[#a9c1dc]">Savings rate</p>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8" :inert="calculatorOpen || undefined">
             <section class="py-10 sm:py-14">
@@ -748,6 +836,7 @@ onBeforeUnmount(() => {
                         </span>
                     </div>
                 </div>
+                <div ref="summarySentinel" aria-hidden="true" class="h-px"></div>
             </section>
 
             <section class="border-t border-[#24497a] py-10 sm:py-12">
@@ -882,20 +971,32 @@ onBeforeUnmount(() => {
                     Add expense rows to see a category breakdown.
                 </div>
                 <div v-for="category in categories" :key="category.id" class="mb-7">
-                    <template v-if="form.expenses.some((row) => row.category_id === category.id)">
-                        <h3 class="mb-3 flex items-center gap-2 text-lg font-semibold text-[#8fd3ff]">
-                            <span class="h-2.5 w-2.5 rounded-sm" :style="{ backgroundColor: category.color }"></span>
-                            {{ category.name }}
-                        </h3>
+                    <template v-if="form.expenses.some((row) => groupOf(row) === category.id)">
+                        <div class="mb-3 flex items-center justify-between gap-3">
+                            <h3 class="flex items-center gap-2 text-lg font-semibold text-[#8fd3ff]">
+                                <span class="h-2.5 w-2.5 rounded-sm" :style="{ backgroundColor: category.color }"></span>
+                                {{ category.name }}
+                            </h3>
+                            <button
+                                type="button"
+                                :disabled="form.processing"
+                                class="h-9 rounded-lg border border-[#376092] px-3 text-sm font-semibold hover:border-[#8fd3ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8fd3ff] disabled:opacity-50"
+                                :aria-label="`Add expense to ${category.name}`"
+                                @click="addExpense(category.id)"
+                            >
+                                + Add
+                            </button>
+                        </div>
                         <div class="space-y-3">
                             <div
-                                v-for="(row, index) in form.expenses.filter((expense) => expense.category_id === category.id)"
+                                v-for="(row, index) in form.expenses.filter((expense) => groupOf(expense) === category.id)"
                                 :key="row.key"
                                 class="grid grid-cols-2 gap-3 rounded-xl border border-[#24497a] bg-[#10305a]/70 p-3 sm:grid-cols-[minmax(150px,1.2fr)_minmax(140px,1fr)_repeat(3,minmax(100px,.8fr))_auto] sm:items-end"
                             >
                                 <label class="col-span-2 text-xs font-medium text-[#a9c1dc] sm:col-span-1">
                                     Item
                                     <input
+                                        :id="`${row.key}-name`"
                                         v-model="row.name"
                                         type="text"
                                         maxlength="120"
@@ -908,6 +1009,8 @@ onBeforeUnmount(() => {
                                     Category
                                     <select
                                         v-model.number="row.category_id"
+                                        @focus="frozenGroups[row.key] = row.category_id"
+                                        @blur="delete frozenGroups[row.key]"
                                         class="mt-1 h-11 w-full rounded-lg border border-[#24497a] bg-[#10305a] px-2 text-base text-white focus:border-[#8fd3ff] focus:outline-none"
                                         aria-label="Expense category"
                                     >

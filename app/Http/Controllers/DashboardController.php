@@ -10,17 +10,23 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class DashboardController extends Controller
 {
+    private const int MONTH_RANGE_YEARS = 5;
+
     private const array CURRENCIES = ['ZAR', 'USD', 'EUR', 'GBP'];
 
     public function index(Request $request): Response
     {
+        $earliestMonth = now()->subYears(self::MONTH_RANGE_YEARS)->format('Y-m');
+        $latestMonth = now()->addYears(self::MONTH_RANGE_YEARS)->format('Y-m');
+
         $validated = $request->validate([
-            'month' => ['nullable', 'date_format:Y-m'],
+            'month' => ['nullable', 'date_format:Y-m', 'after_or_equal:'.$earliestMonth, 'before_or_equal:'.$latestMonth],
             'from' => ['nullable', 'date_format:Y-m'],
         ]);
 
@@ -66,6 +72,7 @@ class DashboardController extends Controller
             'budget' => [
                 'month' => $month,
                 'currency' => $budget->currency,
+                'revision' => $budget->revision,
                 'income' => $entries
                     ->where('entry_type', 'income')
                     ->map(fn (BudgetEntry $entry): array => [
@@ -96,6 +103,7 @@ class DashboardController extends Controller
     {
         $validated = $request->validate([
             'currency' => ['required', Rule::in(self::CURRENCIES)],
+            'revision' => ['required', 'integer', 'min:0'],
             'income' => ['present', 'array', 'max:100'],
             'income.*.name' => ['nullable', 'string', 'max:120'],
             'income.*.budgeted_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
@@ -113,8 +121,19 @@ class DashboardController extends Controller
             ->where('month_start', $month.'-01')
             ->firstOrFail();
 
-        DB::transaction(function () use ($budget, $validated): void {
-            $budget->update(['currency' => $validated['currency']]);
+        $saved = DB::transaction(function () use ($budget, $validated): bool {
+            $updated = MonthlyBudget::query()
+                ->whereKey($budget->id)
+                ->where('revision', $validated['revision'])
+                ->update([
+                    'currency' => $validated['currency'],
+                    'revision' => $validated['revision'] + 1,
+                ]);
+
+            if ($updated === 0) {
+                return false;
+            }
+
             $budget->entries()->delete();
 
             foreach ($validated['income'] as $sortOrder => $entry) {
@@ -137,7 +156,15 @@ class DashboardController extends Controller
                     'sort_order' => $sortOrder,
                 ]);
             }
+
+            return true;
         });
+
+        if (! $saved) {
+            throw ValidationException::withMessages([
+                'revision' => 'This budget was changed somewhere else. Reload the page to see the latest version before editing.',
+            ]);
+        }
 
         return to_route('dashboard', ['month' => $month])->with('success', 'Budget saved.');
     }
