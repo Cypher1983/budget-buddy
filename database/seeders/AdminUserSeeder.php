@@ -34,9 +34,14 @@ class AdminUserSeeder extends Seeder
 
         $admin->forceFill([
             'name' => $adminName,
-            'password' => $adminPassword,
             'role' => UserRole::Admin,
             'email_verified_at' => now(),
-        ])->save();
+        ]);
+
+        if (! $admin->exists) {
+            $admin->forceFill(['password' => $adminPassword]);
+        }
+
+        $admin->save();
     }
 }

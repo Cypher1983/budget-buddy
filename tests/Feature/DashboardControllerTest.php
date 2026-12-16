@@ -45,6 +45,7 @@ class DashboardControllerTest extends TestCase
 
         $response = $this->put('/dashboard/2026-12/entries', [
             'currency' => 'USD',
+            'revision' => 0,
             'income' => [
                 ['name' => 'Salary', 'budgeted_amount' => '5000.00', 'actual_amount' => '4900.00'],
             ],
@@ -94,6 +95,7 @@ class DashboardControllerTest extends TestCase
         $this->actingAs($user)->get('/dashboard?month=2026-12');
         $this->put('/dashboard/2026-12/entries', [
             'currency' => 'EUR',
+            'revision' => 0,
             'income' => [
                 ['name' => 'Pay', 'budgeted_amount' => '3000.00', 'actual_amount' => '2900.00'],
             ],
@@ -146,6 +148,7 @@ class DashboardControllerTest extends TestCase
         $this->actingAs($otherUser)
             ->put('/dashboard/2026-12/entries', [
                 'currency' => 'ZAR',
+                'revision' => 0,
                 'income' => [],
                 'expenses' => [],
             ])
@@ -170,6 +173,7 @@ class DashboardControllerTest extends TestCase
         $this->from('/dashboard?month=2026-12')
             ->put('/dashboard/2026-12/entries', [
                 'currency' => 'ZAR',
+                'revision' => 0,
                 'income' => [],
                 'expenses' => [
                     [
@@ -183,5 +187,65 @@ class DashboardControllerTest extends TestCase
             ->assertSessionHasErrors('expenses.0.category_id');
 
         $this->assertModelExists($existingEntry);
+    }
+
+    public function test_save_with_a_stale_revision_is_rejected_and_keeps_existing_entries(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->get('/dashboard?month=2026-12');
+        $budget = MonthlyBudget::query()->where('user_id', $user->id)->firstOrFail();
+
+        $payload = [
+            'currency' => 'ZAR',
+            'revision' => 0,
+            'income' => [['name' => 'First save', 'budgeted_amount' => '100.00', 'actual_amount' => null]],
+            'expenses' => [],
+        ];
+
+        $this->from('/dashboard?month=2026-12')
+            ->put('/dashboard/2026-12/entries', $payload)
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1, $budget->fresh()->revision);
+
+        $this->from('/dashboard?month=2026-12')
+            ->put('/dashboard/2026-12/entries', [...$payload, 'income' => []])
+            ->assertSessionHasErrors('revision');
+
+        $this->assertDatabaseHas('budget_entries', ['monthly_budget_id' => $budget->id, 'name' => 'First save']);
+        $this->assertSame(1, $budget->fresh()->revision);
+    }
+
+    public function test_dashboard_exposes_the_current_revision(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->get('/dashboard?month=2026-12')
+            ->assertInertia(fn (Assert $page) => $page->where('budget.revision', 0));
+    }
+
+    public function test_months_outside_the_supported_range_are_rejected_without_creating_budgets(): void
+    {
+        $user = User::factory()->create();
+
+        foreach (['0001-01', '9999-12', now()->subYears(6)->format('Y-m'), now()->addYears(6)->format('Y-m')] as $month) {
+            $this->actingAs($user)
+                ->get('/dashboard?month='.$month)
+                ->assertSessionHasErrors('month');
+        }
+
+        $this->assertDatabaseCount('monthly_budgets', 0);
+    }
+
+    public function test_months_at_the_edge_of_the_supported_range_are_accepted(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->get('/dashboard?month='.now()->addYears(5)->format('Y-m'))
+            ->assertOk();
     }
 }
