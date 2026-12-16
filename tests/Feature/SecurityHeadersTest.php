@@ -25,4 +25,16 @@ class SecurityHeadersTest extends TestCase
         $this->get('https://localhost/login')
             ->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+
+    public function test_a_stricter_policy_is_sent_in_report_only_mode_with_a_matching_nonce(): void
+    {
+        $response = $this->get(route('login'))->assertOk();
+
+        $policy = $response->headers->get('Content-Security-Policy-Report-Only');
+
+        $this->assertNotNull($policy);
+        $this->assertSame(1, preg_match("/script-src 'self' 'nonce-([^']+)'/", $policy, $matches));
+        $this->assertStringContainsString('nonce="'.$matches[1].'"', $response->getContent());
+        $this->assertStringContainsString("frame-ancestors 'none'", $policy);
+    }
 }
