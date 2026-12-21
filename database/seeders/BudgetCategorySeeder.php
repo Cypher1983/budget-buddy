@@ -24,6 +24,7 @@ class BudgetCategorySeeder extends Seeder
             ['name' => 'Savings', 'allocation_group' => 'save', 'color' => '#9df29b', 'sort_order' => 6, 'created_at' => $timestamp, 'updated_at' => $timestamp],
             ['name' => 'Personal', 'allocation_group' => 'want', 'color' => '#ff8fc2', 'sort_order' => 7, 'created_at' => $timestamp, 'updated_at' => $timestamp],
             ['name' => 'Other', 'allocation_group' => 'want', 'color' => '#c9d6e6', 'sort_order' => 8, 'created_at' => $timestamp, 'updated_at' => $timestamp],
+            ['name' => 'Subscription', 'allocation_group' => 'want', 'color' => '#ffb86b', 'sort_order' => 9, 'created_at' => $timestamp, 'updated_at' => $timestamp],
         ], ['name'], ['allocation_group', 'color', 'sort_order', 'updated_at']);
     }
 }
