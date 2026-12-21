@@ -25,12 +25,18 @@ class DatabaseSeederTest extends TestCase
         $this->seed();
         $this->seed();
 
-        $this->assertDatabaseCount('budget_categories', 9);
+        $this->assertDatabaseCount('budget_categories', 10);
         $this->assertDatabaseHas('budget_categories', [
             'name' => 'Housing',
             'allocation_group' => 'need',
             'color' => '#8fd3ff',
             'sort_order' => 0,
+        ]);
+        $this->assertDatabaseHas('budget_categories', [
+            'name' => 'Subscription',
+            'allocation_group' => 'want',
+            'color' => '#ffb86b',
+            'sort_order' => 9,
         ]);
         $this->assertDatabaseCount('users', 1);
         $this->assertDatabaseHas('users', [

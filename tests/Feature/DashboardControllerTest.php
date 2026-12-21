@@ -30,7 +30,7 @@ class DashboardControllerTest extends TestCase
             ->where('budget.expenses', [])
             ->where('budget.persisted', false)
             ->where('budget.revision', 0)
-            ->has('categories', 9));
+            ->has('categories', 10));
         $this->assertDatabaseCount('monthly_budgets', 0);
     }
 
@@ -105,7 +105,7 @@ class DashboardControllerTest extends TestCase
             $this->get('/dashboard?month=2026-12')->assertOk()->viewData('page')['props']['categories']
         )->pluck('name');
 
-        $this->assertCount(8, $categoryNames);
+        $this->assertCount(9, $categoryNames);
         $this->assertFalse($categoryNames->contains('Food'));
     }
 
