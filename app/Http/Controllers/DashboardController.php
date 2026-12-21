@@ -113,7 +113,7 @@ class DashboardController extends Controller
             'income.*.actual_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'expenses' => ['present', 'array', 'max:500'],
             'expenses.*.name' => ['nullable', 'string', 'max:120'],
-            'expenses.*.category_id' => ['required', 'integer', Rule::exists('budget_categories', 'id')],
+            'expenses.*.category_id' => ['required', 'integer', Rule::exists('budget_categories', 'id')->whereNull('deleted_at')],
             'expenses.*.budgeted_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'expenses.*.actual_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
         ]);
