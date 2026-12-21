@@ -83,6 +83,32 @@ class DashboardControllerTest extends TestCase
         ]);
     }
 
+    public function test_soft_deleted_categories_are_rejected_and_hidden(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+        $food = BudgetCategory::query()->where('name', 'Food')->firstOrFail();
+        $food->delete();
+
+        $this->actingAs($user)->from('/dashboard?month=2026-12')
+            ->put('/dashboard/2026-12/entries', [
+                'currency' => 'ZAR',
+                'revision' => 0,
+                'income' => [],
+                'expenses' => [
+                    ['name' => 'Groceries', 'category_id' => $food->id, 'budgeted_amount' => '10.00', 'actual_amount' => null],
+                ],
+            ])
+            ->assertSessionHasErrors('expenses.0.category_id');
+
+        $categoryNames = collect(
+            $this->get('/dashboard?month=2026-12')->assertOk()->viewData('page')['props']['categories']
+        )->pluck('name');
+
+        $this->assertCount(8, $categoryNames);
+        $this->assertFalse($categoryNames->contains('Food'));
+    }
+
     public function test_saving_twice_replaces_entries_without_leaving_soft_deleted_rows(): void
     {
         $this->seed(BudgetCategorySeeder::class);
