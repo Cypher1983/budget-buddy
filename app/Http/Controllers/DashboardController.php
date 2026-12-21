@@ -140,7 +140,7 @@ class DashboardController extends Controller
                 return false;
             }
 
-            $budget->entries()->delete();
+            $budget->entries()->forceDelete();
 
             foreach ($validated['income'] as $sortOrder => $entry) {
                 $budget->entries()->create([
