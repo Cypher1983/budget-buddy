@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\BudgetCategory;
+use App\Models\BudgetEntry;
 use App\Models\MonthlyBudget;
 use App\Models\User;
 use Database\Seeders\BudgetCategorySeeder;
@@ -80,6 +81,51 @@ class DashboardControllerTest extends TestCase
             'budgeted_amount' => '1800.00',
             'actual_amount' => '1800.00',
         ]);
+    }
+
+    public function test_saving_twice_replaces_entries_without_leaving_soft_deleted_rows(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+        $food = BudgetCategory::query()->where('name', 'Food')->firstOrFail();
+
+        $payload = fn (int $revision): array => [
+            'currency' => 'EUR',
+            'revision' => $revision,
+            'income' => [
+                ['name' => 'Pay', 'budgeted_amount' => '3000.00', 'actual_amount' => '2900.00'],
+            ],
+            'expenses' => [
+                ['name' => 'Groceries', 'category_id' => $food->id, 'budgeted_amount' => '400.00', 'actual_amount' => '325.50'],
+            ],
+        ];
+
+        $this->actingAs($user)->put('/dashboard/2026-12/entries', $payload(0))->assertRedirect();
+        $this->put('/dashboard/2026-12/entries', $payload(1))->assertRedirect();
+
+        $this->assertSame(2, BudgetEntry::withTrashed()->count());
+        $this->assertSame(0, BudgetEntry::onlyTrashed()->count());
+    }
+
+    public function test_soft_deleted_entries_are_not_shown_on_the_dashboard(): void
+    {
+        $this->seed(BudgetCategorySeeder::class);
+        $user = User::factory()->create();
+        $food = BudgetCategory::query()->where('name', 'Food')->firstOrFail();
+
+        $this->actingAs($user)->put('/dashboard/2026-12/entries', [
+            'currency' => 'EUR',
+            'revision' => 0,
+            'income' => [],
+            'expenses' => [
+                ['name' => 'Groceries', 'category_id' => $food->id, 'budgeted_amount' => '400.00', 'actual_amount' => '325.50'],
+            ],
+        ])->assertRedirect();
+
+        BudgetEntry::query()->where('name', 'Groceries')->firstOrFail()->delete();
+
+        $this->get('/dashboard?month=2026-12')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('budget.expenses', 0));
     }
 
     public function test_new_month_copies_planned_entries_and_clears_actuals(): void
